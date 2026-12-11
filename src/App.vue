@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import TodoForm from './components/TodoForm.vue'
 import TodoList from './components/TodoList.vue'
 
@@ -14,15 +14,26 @@ const taches = ref([
 const triCritere = ref('manuel')
 const prochainId = ref(4)
 
-const peutUtiliserTriManuel = computed(() => triCritere.value === 'manuel')
+// ---------- Propriétés calculées ----------
+const nombreTotalTaches = computed(() => {
+  return taches.value.length
+})
 
-function compterTerminees() {
+const nombreTachesTerminees = computed(() => {
   return taches.value.filter((t) => t.terminee === true).length
-}
+})
 
-function appliquerTri() {
+const aDesTaches = computed(() => {
+  return taches.value.length > 0
+})
+
+const peutUtiliserTriManuel = computed(() => {
+  return triCritere.value === 'manuel'
+})
+
+const tachesTriees = computed(() => {
   const critere = triCritere.value
-  taches.value.sort((a, b) => {
+  return taches.value.toSorted((a, b) => {
     switch (critere) {
       case 'creation':
         return a.id - b.id
@@ -38,17 +49,9 @@ function appliquerTri() {
         return a.ordre - b.ordre
     }
   })
-}
+})
 
-function enregistrerTaches() {
-  try {
-    localStorage.setItem(CLE_LOCALSTORAGE_TACHES, JSON.stringify(taches.value))
-    localStorage.setItem(CLE_LOCALSTORAGE_PROCHAIN_ID, JSON.stringify(prochainId.value))
-  } catch (erreur) {
-    console.error("Impossible d'enregistrer les tâches :", erreur)
-  }
-}
-
+// ---------- Fonctions métier : elles ne modifient que les données réactives ----------
 function ajouterTache(libelle) {
   taches.value.push({
     id: prochainId.value,
@@ -57,45 +60,43 @@ function ajouterTache(libelle) {
     terminee: false,
   })
   prochainId.value++
-  appliquerTri()
-  enregistrerTaches()
 }
 
 function basculerTerminee(id) {
   const tache = taches.value.find((t) => t.id === id)
   if (!tache) return
   tache.terminee = !tache.terminee
-  appliquerTri()
-  enregistrerTaches()
 }
 
 function supprimerTache(id) {
   taches.value = taches.value.filter((t) => t.id !== id)
-  enregistrerTaches()
 }
 
-function echanger(id, decalage) {
-  if (triCritere.value !== 'manuel') return
-  const position = taches.value.findIndex((t) => t.id === id)
+function deplacer(id, decalage) {
+  if (!peutUtiliserTriManuel.value) return
+  const position = tachesTriees.value.findIndex((t) => t.id === id)
   if (position === -1) return
-  const voisine = taches.value[position + decalage]
+  const voisine = tachesTriees.value[position + decalage]
   if (!voisine) return
-  const tache = taches.value[position]
+
+  const tache = taches.value.find((t) => t.id === id)
+  const tacheVoisine = taches.value.find((t) => t.id === voisine.id)
+  if (!tache || !tacheVoisine) return
+
   const temp = tache.ordre
-  tache.ordre = voisine.ordre
-  voisine.ordre = temp
-  appliquerTri()
-  enregistrerTaches()
+  tache.ordre = tacheVoisine.ordre
+  tacheVoisine.ordre = temp
 }
 
 function monter(id) {
-  echanger(id, -1)
+  deplacer(id, -1)
 }
 
 function descendre(id) {
-  echanger(id, 1)
+  deplacer(id, 1)
 }
 
+// ---------- Restauration depuis le localStorage ----------
 function tachesValides(donnees) {
   if (!Array.isArray(donnees)) return false
   const ids = new Set()
@@ -136,7 +137,31 @@ function restaurerTaches() {
 }
 
 restaurerTaches()
-appliquerTri()
+
+// ---------- Observateurs : sauvegarde automatique ----------
+// deep: true car taches est un ref([]) : les changements internes
+// (ajout, suppression, terminee, ordre) doivent aussi déclencher le rappel.
+watch(
+  taches,
+  (nouvellesTaches) => {
+    try {
+      localStorage.setItem(CLE_LOCALSTORAGE_TACHES, JSON.stringify(nouvellesTaches))
+    } catch (erreur) {
+      console.error("Impossible d'enregistrer les tâches :", erreur)
+    }
+  },
+  { deep: true },
+)
+
+// prochainId est un simple nombre : pas besoin de deep.
+// Il ne change qu'à l'ajout d'une tâche, pas à un changement d'état.
+watch(prochainId, (nouvelId) => {
+  try {
+    localStorage.setItem(CLE_LOCALSTORAGE_PROCHAIN_ID, JSON.stringify(nouvelId))
+  } catch (erreur) {
+    console.error("Impossible d'enregistrer le prochain identifiant :", erreur)
+  }
+})
 </script>
 
 <template>
@@ -146,22 +171,21 @@ appliquerTri()
 
   <div class="tri">
     <label for="tri">Trier par : </label>
-    <select id="tri" v-model="triCritere" @change="appliquerTri">
+    <select id="tri" v-model="triCritere">
       <option value="manuel">Ordre personnalisé</option>
       <option value="creation">Ordre de création</option>
       <option value="libelleAsc">Libellé A→Z</option>
       <option value="libelleDesc">Libellé Z→A</option>
       <option value="terminee">Non terminées d'abord</option>
     </select>
-    <button type="button" @click="appliquerTri">Appliquer</button>
     <p class="aide">Les flèches ⬆ et ⬇ sont disponibles en mode « Ordre personnalisé ».</p>
   </div>
 
-  <p>Total : {{ taches.length }} — Terminées : {{ compterTerminees() }}</p>
+  <p>Total : {{ nombreTotalTaches }} — Terminées : {{ nombreTachesTerminees }}</p>
 
   <TodoList
-    v-if="taches.length > 0"
-    :taches="taches"
+    v-if="aDesTaches"
+    :taches="tachesTriees"
     :peut-utiliser-tri-manuel="peutUtiliserTriManuel"
     @demander-suppression="supprimerTache"
     @demander-changement-statut="basculerTerminee"
